@@ -1,0 +1,10 @@
+{
+  "name": "Zara AI",
+  "description": "Local-first Android Personal Agent & Ultra-Fast AI Voice Assistant created by PK.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
