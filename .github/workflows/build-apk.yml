@@ -1,0 +1,112 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Android Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Detect Android Project and Run Build
+        run: |
+          # 1. Detect Android project root
+          PROJECT_ROOT=""
+          for dir in . android android-app; do
+            if [ -f "$dir/settings.gradle" ]; then
+              PROJECT_ROOT="$dir"
+              break
+            fi
+          done
+
+          if [ -z "$PROJECT_ROOT" ]; then
+            PROJECT_ROOT=$(find . -name "settings.gradle" -exec dirname {} \; | head -n 1)
+          fi
+
+          if [ -z "$PROJECT_ROOT" ] || [ ! -d "$PROJECT_ROOT" ]; then
+            echo "::error::Android project root containing settings.gradle could not be found."
+            exit 1
+          fi
+
+          echo "PROJECT_ROOT=$PROJECT_ROOT" >> $GITHUB_ENV
+          echo "Detected Android project root: $PROJECT_ROOT"
+
+          # 2. Detect Gradle wrapper
+          if [ ! -f "$PROJECT_ROOT/gradlew" ]; then
+            echo "::error::Gradle wrapper (gradlew) could not be found in the detected project root: $PROJECT_ROOT"
+            exit 1
+          fi
+
+          # 3. Detect Application Module
+          MODULE_DIR=""
+          for dir in "$PROJECT_ROOT"/*; do
+            if [ -d "$dir" ] && [ -f "$dir/build.gradle" ] && [ -d "$dir/src/main" ]; then
+              MODULE_DIR="$dir"
+              MODULE_NAME=$(basename "$dir")
+              break
+            fi
+          done
+
+          if [ -z "$MODULE_DIR" ]; then
+            echo "::error::Application module could not be found in the detected project root: $PROJECT_ROOT"
+            exit 1
+          fi
+
+          echo "Detected application module directory: $MODULE_DIR"
+          echo "Detected application module name: $MODULE_NAME"
+
+          # 4. Remove stale project-level Gradle and application build caches
+          echo "Cleaning stale Gradle and build caches..."
+          rm -rf "$PROJECT_ROOT/.gradle"
+          rm -rf "$MODULE_DIR/build"
+
+          # 5. Build Debug APK using Gradle wrapper
+          echo "Building debug APK..."
+          cd "$PROJECT_ROOT"
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace --no-daemon
+
+          # 6. Verify and copy generated APK
+          echo "Locating generated APK..."
+          # Return to workspace root
+          cd "$GITHUB_WORKSPACE"
+
+          # Search for APK under the build directory of the module
+          APK_PATHS=$(find "$MODULE_DIR/build/outputs/apk/debug" -name "*.apk" -type f 2>/dev/null || find "$MODULE_DIR/build" -name "*.apk" -type f)
+
+          if [ -z "$APK_PATHS" ]; then
+            echo "::error::No APK file was generated or found."
+            exit 1
+          fi
+
+          echo "Generated APK file(s):"
+          for apk in $APK_PATHS; do
+            echo "  $apk ($(du -h "$apk" | cut -f1))"
+          done
+
+          # Store the APKs in a clean, dedicated folder for actions/upload-artifact
+          mkdir -p "$GITHUB_WORKSPACE/outputs-apk"
+          for apk in $APK_PATHS; do
+            cp "$apk" "$GITHUB_WORKSPACE/outputs-apk/"
+          done
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-app-debug-apk
+          path: outputs-apk/*.apk
+          if-no-files-found: error
